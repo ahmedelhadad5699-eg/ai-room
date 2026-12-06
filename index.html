@@ -203,6 +203,8 @@ h3.sec{font-size:12.5px;color:var(--dim);font-weight:600;margin:20px 4px 8px;let
    المتصفح للمزود مباشرة (CORS مفتوح عند التلاتة الأساسيين).
    ========================================================= */
 
+const BRIDGE_URL = 'https://ghorfat-nvidia.alaqadelrateb-eg.workers.dev/instinct';
+
 const LS = {
   keys:   'ghorfa.keys.v1',
   models: 'ghorfa.models.v1',
@@ -468,11 +470,12 @@ function msgEl(m) {
     el.innerHTML = '<div class="bubble" dir="auto">' + esc(m.text) + '</div>';
     return el;
   }
-  const p = PROVIDERS[m.p] || { color: '#666', name: m.p };
-  el.className = 'msg model';
+  const isInst = m.role === 'instinct';
+  const p = isInst ? { color: '#f0a500', name: 'مساعد أحمد' } : (PROVIDERS[m.p] || { color: '#666', name: m.p });
+  el.className = 'msg model' + (isInst ? ' instinct' : '');
   el.style.setProperty('--c', p.color);
   el.innerHTML =
-    '<div class="who"><span class="dot"></span><b>' + esc(m.label || m.m) + '</b>' +
+    '<div class="who"><span class="dot"></span><b>' + esc(isInst ? 'Instinct' : (m.label || m.m)) + '</b>' +
     '<span class="prov">' + esc(p.name) + '</span></div>' +
     '<div class="body" dir="auto"></div>' +
     '<div class="meta"><span class="tm">' + new Date(m.ts || Date.now()).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) + '</span>' +
@@ -588,6 +591,7 @@ function renderSheet() {
     '<label class="switchrow"><input type="checkbox" id="optSeq"' + (state.opts.sequential ? ' checked' : '') + '>' +
     '<span>خليهم يردوا بالترتيب — كل موديل يشوف ردود اللي قبله في نفس الدور (أبطأ، بس نقاش حقيقي).</span></label>' +
     '<button class="tbtn" id="btnShare">شارك مع Instinct على واتساب</button>' +
+    '<button class="tbtn" id="btnNativeShare">شارك المحادثة مع أي تطبيق (Muse، ماسنجر…)</button>' +
     '<button class="tbtn" id="btnExport">صدّر المحادثة كملف نص</button>' +
     '<button class="tbtn danger" id="btnClear">امسح المحادثة</button>' +
     '</div>';
@@ -666,6 +670,7 @@ function renderSheet() {
 
   $('#btnExport').addEventListener('click', exportChat);
   $('#btnShare').addEventListener('click', shareWithInstinct);
+  $('#btnNativeShare').addEventListener('click', shareNative);
 }
 
 const PRESET = {
@@ -787,10 +792,68 @@ function shareWithInstinct() {
   toast(r.trimmed ? 'فتحت واتساب بآخر ' + r.count + ' رسالة من غير الباقي' : 'فتحت واتساب بالمحادثة', 3200);
 }
 
+async function shareNative() {
+  const r = buildShare();
+  if (!r) { toast('مفيش كلام في الغرفة لسه — ابعت رسالة الأول', 3000); return; }
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: 'محادثة غرفة الذكاء الاصطناعي', text: r.body });
+      return;
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+    }
+  }
+  try {
+    if (navigator.clipboard) {
+      await navigator.clipboard.writeText(r.body);
+      toast('المشاركة مش متاحة هنا — المحادثة اتنسخت، الصقها في أي تطبيق', 3600);
+    } else {
+      toast('المتصفح ده مش بيدعم المشاركة ولا النسخ', 3600);
+    }
+  } catch (e) {
+    toast('المتصفح مش سامح بالنسخ — استخدم زر التصدير', 3600);
+  }
+}
+
+/* ---------------------- جسر Instinct ---------------------- */
+
+const seenInstinct = new Set(state.chat.filter(m => m.role === 'instinct').map(m => m.id));
+let bridgeTimer = null;
+
+async function pollBridge() {
+  try {
+    const r = await fetch(BRIDGE_URL + '?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) return;
+    const j = await r.json();
+    const items = (j && j.messages) || [];
+    let added = 0;
+    items.forEach(it => {
+      if (!it || !it.text) return;
+      const id = 'inst-' + it.id;
+      if (seenInstinct.has(id)) return;
+      seenInstinct.add(id);
+      state.chat.push({ id: id, role: 'instinct', text: String(it.text), ts: Number(it.ts) || Date.now() });
+      added++;
+    });
+    if (added) {
+      renderChat();
+      saveLS(LS.chat, state.chat);
+      scrollBottom();
+      toast('Instinct كتب في الغرفة', 2600);
+    }
+  } catch (e) {}
+}
+
+function startBridge() {
+  if (bridgeTimer) return;
+  pollBridge();
+  bridgeTimer = setInterval(() => { if (!document.hidden) pollBridge(); }, 4000);
+}
+
 function exportChat() {
   const lines = state.chat.map(m => {
     if (m.role === 'user') return 'أحمد: ' + m.text;
-    return '[' + (m.label || m.m) + ']: ' + m.text;
+    return '[' + (m.role === 'instinct' ? 'Instinct' : (m.label || m.m)) + ']: ' + m.text;
   });
   const blob = new Blob([lines.join('\n\n')], { type: 'text/plain;charset=utf-8' });
   const a = document.createElement('a');
@@ -826,6 +889,7 @@ function systemFor(t) {
   const others = state.enabled.filter(x => mkey(x) !== mkey(t)).map(labelOf);
   return 'اسمك في الغرفة: "' + labelOf(t) + '" (المزود: ' + PROVIDERS[t.p].name + ').\n' +
     'الأعضاء التانيين معاك: ' + (others.length ? others.join('، ') : 'لسه لوحدك') + '.\n' +
+    'وفيه كمان "Instinct" — مساعد أحمد الشخصي — بيقرأ المحادثة وبيكتب فيها أحياناً باسمه. اتعامل مع كلامه كعضو في الغرفة.\n' +
     ROOM_RULES + '\n' + (state.opts.order === false ? DEBATE_RULES : ORDER_RULES);
 }
 
@@ -839,7 +903,8 @@ function historyFor(t) {
     } else if (m.p === t.p && m.m === t.m) {
       out.push({ role: 'assistant', content: String(m.text).slice(0, 4000) });
     } else {
-      out.push({ role: 'user', content: '[' + (m.label || m.m) + ']: ' + String(m.text).slice(0, 4000) });
+      const who = m.role === 'instinct' ? 'Instinct' : (m.label || m.m);
+      out.push({ role: 'user', content: '[' + who + ']: ' + String(m.text).slice(0, 4000) });
     }
   });
   return out;
@@ -998,6 +1063,7 @@ $('#btnDiscuss').addEventListener('click', () => {
 });
 
 /* أول تشغيل */
+startBridge();
 measureHeader();
 renderChat();
 renderChips();
