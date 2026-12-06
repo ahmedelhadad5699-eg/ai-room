@@ -203,6 +203,9 @@ h3.sec{font-size:12.5px;color:var(--dim);font-weight:600;margin:20px 4px 8px;let
    المتصفح للمزود مباشرة (CORS مفتوح عند التلاتة الأساسيين).
    ========================================================= */
 
+const roomParam = new URL(location.href).searchParams.get('k');
+if (roomParam) { localStorage.setItem('ghorfa.roomkey.v1', roomParam); history.replaceState(null, '', location.pathname); }
+const ROOM_KEY = localStorage.getItem('ghorfa.roomkey.v1') || '';
 const BRIDGE_URL = 'https://ghorfat-nvidia.alaqadelrateb-eg.workers.dev/instinct';
 
 const LS = {
@@ -546,8 +549,8 @@ function renderSheet() {
              '<button class="iconbtn" id="closeSheet" aria-label="قفل">✕</button></header><div class="wrap">';
 
   html += '<div class="lock"><b>🔒 مفاتيحك في المتصفح ده بس.</b><br>' +
-          'التطبيق ده ملفات ثابتة على GitHub Pages — مفيش سيرفر بتاعنا بيستقبل حاجة. المفتاح بيتخزن في ' +
-          '<code>localStorage</code> بتاع المتصفح، والطلب بيروح من متصفحك للمزود مباشرة. ' +
+          'المفاتيح بتتخزن في ' +
+          '<code>localStorage</code> بتاع المتصفح. نفيديا بتمر على وسيط الغرفة، وباقي المزودين مباشرة. ردود Instinct بتتحفظ على وسيط الغرفة، وأي حد معاه رابط الغرفة الخاص يقدر يشوفها. ' +
           'يعني أي حد يفتح المتصفح ده من جهازك يقدر يشوف المفاتيح — متسيبش جهاز مشترك مفتوح.</div>';
 
   html += '<div class="preset"><button class="tbtn presetbtn" id="btnPreset">✨ الاختيار المقترح</button>' +
@@ -598,7 +601,7 @@ function renderSheet() {
 
   html += '<h3 class="sec">عن التطبيق</h3><p style="font-size:12px;color:#9aa4b2;line-height:1.8;margin:0 4px">' +
     'كل موديل بياخد نسخة من المحادثة كلها (بما فيها كلام الموديلات التانية) عشان النقاش يبقى حقيقي. ' +
-    'الحدود المجانية لكل مزود بتتحسب على مفتاحك إنت. مفيش تخزين ولا تحليلات ولا سيرفر.</p>';
+    'الحدود المجانية لكل مزود بتتحسب على مفتاحك إنت. المحادثة في المتصفح، وردود Instinct كمان على وسيط الغرفة لحد آخر 20 رد.</p>';
 
   html += '</div>';
   sheet.innerHTML = html;
@@ -758,7 +761,7 @@ function buildShare() {
   if (!msgs.length) return null;
   const lastUser = msgs.slice().reverse().find(m => m.role === 'user');
   const q = lastUser ? String(lastUser.text).replace(/\s+/g, ' ').trim().slice(0, 90) : '';
-  const lineOf = m => (m.role === 'user' ? 'أحمد: ' : '[' + (m.label || m.m) + ']: ') +
+  const lineOf = m => (m.role === 'user' ? 'أحمد: ' : '[' + (m.role === 'instinct' ? 'Instinct' : (m.label || m.m)) + ']: ') +
     String(m.text || '').replace(/\s+/g, ' ').trim().slice(0, 220);
   const head = more => 'من غرفة الذكاء الاصطناعي' + (q ? ' — السؤال: ' + q : '') +
     (more ? ' (آخر جزء من المحادثة)' : '') + '\n\n';
@@ -822,7 +825,8 @@ let bridgeTimer = null;
 
 async function pollBridge() {
   try {
-    const r = await fetch(BRIDGE_URL + '?t=' + Date.now(), { cache: 'no-store' });
+    if (!ROOM_KEY || document.hidden) return;
+    const r = await fetch(BRIDGE_URL, { cache: 'no-store', headers: { Authorization: 'Bearer ' + ROOM_KEY } });
     if (!r.ok) return;
     const j = await r.json();
     const items = (j && j.messages) || [];
@@ -836,7 +840,7 @@ async function pollBridge() {
       added++;
     });
     if (added) {
-      renderChat();
+      state.chat.filter(m => m.role === 'instinct').forEach(m => { if (!document.querySelector('[data-id="' + m.id + '"]')) $('#stream').appendChild(msgEl(m)); });
       saveLS(LS.chat, state.chat);
       scrollBottom();
       toast('Instinct كتب في الغرفة', 2600);
@@ -846,6 +850,7 @@ async function pollBridge() {
 
 function startBridge() {
   if (bridgeTimer) return;
+  if (!ROOM_KEY) { $('#hint').textContent = 'عشان توصلك ردود Instinct، افتح رابط الغرفة الخاص'; return; }
   pollBridge();
   bridgeTimer = setInterval(() => { if (!document.hidden) pollBridge(); }, 4000);
 }
@@ -889,7 +894,7 @@ function systemFor(t) {
   const others = state.enabled.filter(x => mkey(x) !== mkey(t)).map(labelOf);
   return 'اسمك في الغرفة: "' + labelOf(t) + '" (المزود: ' + PROVIDERS[t.p].name + ').\n' +
     'الأعضاء التانيين معاك: ' + (others.length ? others.join('، ') : 'لسه لوحدك') + '.\n' +
-    'وفيه كمان "Instinct" — مساعد أحمد الشخصي — بيقرأ المحادثة وبيكتب فيها أحياناً باسمه. اتعامل مع كلامه كعضو في الغرفة.\n' +
+    'وفيه كمان "Instinct" — مساعد أحمد الشخصي — بيشوف اللي أحمد بيشاركه على واتساب، وبيكتب في الغرفة أحياناً باسمه. اتعامل مع كلامه كعضو في الغرفة.\n' +
     ROOM_RULES + '\n' + (state.opts.order === false ? DEBATE_RULES : ORDER_RULES);
 }
 
