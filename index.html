@@ -111,6 +111,9 @@ textarea::placeholder{color:#6c7686}
 .row2{display:flex;align-items:center;gap:8px;margin-top:6px;padding:0 4px}
 .ghost{font-size:12px;color:var(--dim);border:1px dashed var(--line);border-radius:10px;padding:5px 10px}
 .ghost:active{background:var(--card2)}
+.ghost.stop{color:var(--err);border-color:rgba(255,107,107,.5);border-style:solid}
+.stopmark{font-size:11px;color:var(--err);background:rgba(255,107,107,.12);border-radius:7px;padding:1px 7px;margin-inline-end:6px}
+.msg .body.stopped{opacity:.72}
 .row2 .note{font-size:11px;color:#6c7686;margin-inline-start:auto}
 
 /* ---------- settings sheet ---------- */
@@ -183,6 +186,7 @@ h3.sec{font-size:12.5px;color:var(--dim);font-weight:600;margin:20px 4px 8px;let
     </div>
     <div class="row2">
       <button class="ghost" id="btnDiscuss">خلّيهم يتناقشوا</button>
+      <button class="ghost stop" id="btnStop" style="display:none">⏹ وقّفهم</button>
       <span class="note" id="hint"></span>
     </div>
   </div>
@@ -212,10 +216,13 @@ const state = {
   keys:    loadLS(LS.keys, {}),
   enabled: loadLS(LS.models, []),          // [{p,m,label}]
   chat:    loadLS(LS.chat, []),            // [{id,role,p,m,label,text,err,ts}]
-  opts:    Object.assign({sequential:false}, loadLS(LS.opts, {})),
+  opts:    Object.assign({sequential:false, order:true}, loadLS(LS.opts, {})),
   catalog: {},                             // p -> [{model,label}]
   target:  'all',
-  busy:    false
+  busy:    false,
+  ctrl:    null,                           // AbortController للدور اللي شغال
+  round:   null,                           // promise الدور الحالي
+  stopped: false                           // الغرفة واقفة لحد "كملوا"
 };
 
 /* ---------------------- providers ---------------------- */
@@ -265,12 +272,13 @@ function openaiLike(cfg) {
       list.sort((a, b) => a.model.localeCompare(b.model));
       return list;
     },
-    async chat({ key, model, system, messages }) {
+    async chat({ key, model, system, messages, signal }) {
       const msgs = system ? [{ role: 'system', content: system }].concat(messages) : messages;
       const r = await fetch(cfg.base + '/chat/completions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
-        body: JSON.stringify({ model: model, messages: msgs, temperature: 0.8, max_tokens: 1200 })
+        body: JSON.stringify({ model: model, messages: msgs, temperature: 0.8, max_tokens: 1200 }),
+        signal: signal
       });
       if (!r.ok) throw await apiError(r);
       const j = await r.json();
@@ -300,7 +308,7 @@ const PROVIDERS = {
         .map(x => ({ model: String(x.name || '').replace(/^models\//, ''), label: x.displayName || x.name }))
         .sort((a, b) => a.model.localeCompare(b.model));
     },
-    async chat({ key, model, system, messages }) {
+    async chat({ key, model, system, messages, signal }) {
       const contents = messages.map(m => ({
         role: m.role === 'assistant' ? 'model' : 'user',
         parts: [{ text: m.content }]
@@ -309,7 +317,7 @@ const PROVIDERS = {
       if (system) body.systemInstruction = { parts: [{ text: system }] };
       const url = 'https://generativelanguage.googleapis.com/v1beta/models/' +
         encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(key);
-      const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: signal });
       if (!r.ok) throw await apiError(r);
       const j = await r.json();
       const cand = j.candidates && j.candidates[0];
@@ -468,6 +476,7 @@ function msgEl(m) {
     '<span class="prov">' + esc(p.name) + '</span></div>' +
     '<div class="body" dir="auto"></div>' +
     '<div class="meta"><span class="tm">' + new Date(m.ts || Date.now()).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }) + '</span>' +
+    (m.stopped ? '<span class="stopmark">⏹ اتوقّف</span>' : '') +
     '<button class="cp">نسخ</button></div>';
   const body = el.querySelector('.body');
   if (m.pending) {
@@ -475,6 +484,7 @@ function msgEl(m) {
   } else {
     body.textContent = m.text || '';
     if (m.err) body.classList.add('err');
+    if (m.stopped) body.classList.add('stopped');
   }
   el.querySelector('.cp').addEventListener('click', () => {
     const txt = body.textContent || '';
@@ -573,6 +583,8 @@ function renderSheet() {
   });
 
   html += '<h3 class="sec">الغرفة</h3><div class="tools">' +
+    '<label class="switchrow"><input type="checkbox" id="optOrder"' + (state.opts.order === false ? '' : ' checked') + '>' +
+    '<span>كلامى أمر: نفّذوا اللي أقوله على طول، والخلاف يبقى في الطريقة بس. اقفله لو عايز نقاش حر.</span></label>' +
     '<label class="switchrow"><input type="checkbox" id="optSeq"' + (state.opts.sequential ? ' checked' : '') + '>' +
     '<span>خليهم يردوا بالترتيب — كل موديل يشوف ردود اللي قبله في نفس الدور (أبطأ، بس نقاش حقيقي).</span></label>' +
     '<button class="tbtn" id="btnExport">صدّر المحادثة كملف نص</button>' +
@@ -629,6 +641,12 @@ function renderSheet() {
       const el = sheet.querySelector('.pcard[data-p="' + pid + '"] .mcount');
       if (el) el.textContent = (state.catalog[pid] || PROVIDERS[pid].defaults).length + ' موديل — متفعّل ' + cnt;
     });
+  });
+
+  $('#optOrder').addEventListener('change', e => {
+    state.opts.order = e.target.checked;
+    saveLS(LS.opts, state.opts);
+    toast(e.target.checked ? 'تمام — كلامك أمر' : 'وضع النقاش الحر', 2600);
   });
 
   $('#optSeq').addEventListener('change', e => {
@@ -744,10 +762,22 @@ const ROOM_RULES = [
   'لو مش عندك حاجة تضيفها، قول رأيك في سطر واحد بدل ما تكرر كلام حد.'
 ].join('\n');
 
+const ORDER_RULES = [
+  'كلام أحمد أمر بينفّذ، مش اقتراح بيتناقش. نفّذوا اللي طلبه على طول.',
+  'لو محتاجين توضيح، خدوا القرار المعقول اللي يخدم طلبه وكمّلوا: متسألوهوش يعيد كلامه، ومتعرضوش عليه اختيارات وهو أدّى اتجاه واضح، ومتحوّلوش طلبه لاقتراحات مائعة.',
+  'الخلاف بينكم مسموح في الطريقة بس — إزاي ننفّذها أحسن — مش في إننا ننفّذها ولا لأ.',
+  'خبرتك استخدمها في الطريقة والتفاصيل، مش في تليين الطلب.'
+].join('\n');
+
+const DEBATE_RULES = [
+  'الغرفة في وضع النقاش الحر: قدّموا رأيكم ومخاوفكم وبدايلكم بصراحة، وأحمد هو اللي يقرر في الآخر.'
+].join('\n');
+
 function systemFor(t) {
   const others = state.enabled.filter(x => mkey(x) !== mkey(t)).map(labelOf);
   return 'اسمك في الغرفة: "' + labelOf(t) + '" (المزود: ' + PROVIDERS[t.p].name + ').\n' +
-    'الأعضاء التانيين معاك: ' + (others.length ? others.join('، ') : 'لسه لوحدك') + '.\n' + ROOM_RULES;
+    'الأعضاء التانيين معاك: ' + (others.length ? others.join('، ') : 'لسه لوحدك') + '.\n' +
+    ROOM_RULES + '\n' + (state.opts.order === false ? DEBATE_RULES : ORDER_RULES);
 }
 
 function historyFor(t) {
@@ -766,26 +796,37 @@ function historyFor(t) {
   return out;
 }
 
-async function runOne(t) {
+async function runOne(t, signal) {
   const ph = { id: uid(), role: 'model', p: t.p, m: t.m, label: labelOf(t), text: '', pending: true, ts: Date.now() };
   state.chat.push(ph);
   const el = msgEl(ph);
   $('#stream').appendChild(el);
   scrollBottom();
   try {
-    if (!state.keys[t.p]) throw new Error('مفيش مفتاح لـ ' + PROVIDERS[t.p].name + ' — افتح الإعدادات');
-    const text = await PROVIDERS[t.p].chat({
-      key: state.keys[t.p],
-      model: t.m,
-      system: systemFor(t),
-      messages: historyFor(t)
-    });
-    ph.pending = false;
-    ph.text = text;
+    if (signal && signal.aborted) {
+      ph.pending = false;
+      ph.stopped = true;
+    } else {
+      if (!state.keys[t.p]) throw new Error('مفيش مفتاح لـ ' + PROVIDERS[t.p].name + ' — افتح الإعدادات');
+      const text = await PROVIDERS[t.p].chat({
+        key: state.keys[t.p],
+        model: t.m,
+        system: systemFor(t),
+        messages: historyFor(t),
+        signal: signal
+      });
+      ph.pending = false;
+      ph.text = text;
+    }
   } catch (e) {
     ph.pending = false;
-    ph.err = true;
-    ph.text = 'معلش، مفيش رد: ' + (e && e.message ? e.message : String(e));
+    if ((e && e.name === 'AbortError') || state.stopped) {
+      ph.stopped = true;
+      ph.text = ph.text || '';
+    } else {
+      ph.err = true;
+      ph.text = 'معلش، مفيش رد: ' + (e && e.message ? e.message : String(e));
+    }
   }
   const fresh = msgEl(ph);
   el.replaceWith(fresh);
@@ -793,11 +834,55 @@ async function runOne(t) {
   scrollBottom();
 }
 
+const STOP_WORDS  = ['استنوا', 'استنى', 'استني', 'قف', 'وقف', 'توقفوا', 'بس', 'stop'];
+const RESUME_WORDS = ['كملوا', 'كمل', 'كمّل', 'كمّلوا', 'resume'];
+
+/* الأمر بيتقري بس لما الرسالة كلها أمر — جملة عادية فيها الكلمة بتروح للموديلات */
+function commandOf(raw) {
+  const t = String(raw || '').trim().toLowerCase().replace(/[.،,!؟?؛;:]/g, '').replace(/\s+/g, ' ').trim();
+  if (!t) return null;
+  if (STOP_WORDS.indexOf(t) >= 0) return 'stop';
+  if (RESUME_WORDS.indexOf(t) >= 0) return 'resume';
+  return null;
+}
+
+function setBusyUI(b) {
+  const s = $('#btnStop');
+  if (s) s.style.display = b ? 'inline-block' : 'none';
+  const h = $('#hint');
+  if (h) h.textContent = b ? 'بيردوا… اضغط وقّفهم أو اكتب "استنوا"' : 'Enter يبعت · Shift+Enter سطر جديد';
+}
+
+function stopRound() {
+  state.stopped = true;
+  if (state.ctrl) { try { state.ctrl.abort(); } catch (e) {} }
+  setBusyUI(false);
+}
+
+function runCommand(cmd) {
+  if (cmd === 'stop') {
+    if (state.busy) { stopRound(); toast('وقفتهم — اكتب "كملوا" لما تحب ترجع', 3400); }
+    else { state.stopped = true; toast('الغرفة واقفة — اكتب "كملوا" لما تحب ترجع', 3400); }
+  } else {
+    state.stopped = false;
+    toast('تمام — رجعنا، ابعت اللي عايزه', 2600);
+  }
+}
+
 async function dispatch(text) {
   const msg = String(text || '').trim();
   if (!msg) return;
   if (!state.enabled.length) { toast('ضيف مفتاح وموديل الأول'); openSheet(); return; }
-  if (state.busy) { toast('استنى الردود اللي جاية'); return; }
+
+  // كلامه هو الأول: لو في دور شغال، يتوقف فوراً ورسالته هي اللي تشتغل
+  if (state.busy) {
+    stopRound();
+    try { await state.round; } catch (e) {}
+    state.stopped = false;
+  } else if (state.stopped) {
+    toast('الغرفة واقفة — اكتب "كملوا" عشان ترجع', 3400);
+    return;
+  }
 
   let targets = state.enabled.slice();
   if (state.target !== 'all') {
@@ -805,25 +890,31 @@ async function dispatch(text) {
     if (!targets.length) targets = state.enabled.slice();
   }
 
-  state.busy = true;
-  $('#send').disabled = true;
-
   state.chat.push({ id: uid(), role: 'user', text: msg, ts: Date.now() });
   const uEl = msgEl(state.chat[state.chat.length - 1]);
   $('#stream').appendChild(uEl);
   saveLS(LS.chat, state.chat);
   scrollBottom();
 
-  try {
-    if (state.opts.sequential) {
-      for (const t of targets) { await runOne(t); }
-    } else {
-      await Promise.all(targets.map(t => runOne(t)));
+  const ctrl = new AbortController();
+  state.ctrl = ctrl;
+  state.busy = true;
+  setBusyUI(true);
+
+  state.round = (async () => {
+    try {
+      if (state.opts.sequential) {
+        for (const t of targets) { await runOne(t, ctrl.signal); }
+      } else {
+        await Promise.all(targets.map(t => runOne(t, ctrl.signal)));
+      }
+    } finally {
+      state.busy = false;
+      state.ctrl = null;
+      setBusyUI(false);
     }
-  } finally {
-    state.busy = false;
-    $('#send').disabled = false;
-  }
+  })();
+  await state.round;
 }
 
 /* ---------------------- wiring ---------------------- */
@@ -836,11 +927,16 @@ function autoGrow(el) {
 $('#btnSettings').addEventListener('click', openSheet);
 $('#send').addEventListener('click', () => {
   const el = $('#input');
-  const v = el.value;
+  const raw = el.value;
+  const cmd = commandOf(raw);
+  if (cmd) { el.value = ''; autoGrow(el); runCommand(cmd); return; }
+  if (!String(raw).trim()) return;
+  if (state.stopped && !state.busy) { toast('الغرفة واقفة — اكتب "كملوا" عشان ترجع', 3400); return; }
   el.value = '';
   autoGrow(el);
-  dispatch(v);
+  dispatch(raw);
 });
+$('#btnStop').addEventListener('click', () => runCommand('stop'));
 $('#input').addEventListener('input', e => autoGrow(e.target));
 $('#input').addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey) {
