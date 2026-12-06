@@ -372,16 +372,24 @@ const PROVIDERS = {
     }
   },
 
-  /* مكان NVIDIA NIM جاهز — بيتفعّل أول ما مفتاحه يبقى موجود */
-  nvidia: openaiLike({
-    name: 'NVIDIA NIM',
-    color: '#76b900',
-    base: 'https://integrate.api.nvidia.com/v1',
-    keyUrl: 'https://build.nvidia.com/',
-    keyPlaceholder: 'nvapi-…',
-    defaults: [{ model: 'meta/llama-3.3-70b-instruct', label: 'Llama 3.3 70B (NVIDIA)' }],
-    note: 'جاهز للمفتاح. ملاحظة: سيرفر نفيديا مش بيرجّع تصريح CORS، فالأغلب المتصفح هيرفض النداء — لو ظهر خطأ شبكة يبقى محتاج وسيط (proxy) صغير.'
-  })
+  /* NVIDIA NIM — الطلبات بتمر على وسيط الغرفة (Cloudflare Worker) عشان نفيديا مش بتدي CORS */
+  nvidia: (function () {
+    const p = openaiLike({
+      name: 'NVIDIA NIM',
+      color: '#76b900',
+      base: 'https://ghorfat-nvidia.alaqadelrateb-eg.workers.dev/v1',
+      keyUrl: 'https://build.nvidia.com/',
+      keyPlaceholder: 'nvapi-…',
+      defaults: [{ model: 'nvidia/nemotron-3.5-lightning-30b-a3b', label: 'Nemotron 3.5 Lightning 30B' },
+                 { model: 'nvidia/nemotron-3-ultra-550b-a55b', label: 'Nemotron 3 Ultra 550B' }],
+      note: 'المفتاح من build.nvidia.com. سيرفر نفيديا مش بيسمح للمتصفح يكلمه على طول، فالطلبات بتروح على وسيط صغير بتاع الغرفة (Cloudflare Worker) بيوصّلها لنفيديا ومش بيخزّن المفتاح. المفتاح بيتأكد أول ما تبعت أول رسالة.'
+    });
+    const list = p.listModels;
+    p.listModels = async function (key) {
+      try { return await list(key); } catch (e) { return p.defaults; }
+    };
+    return p;
+  })()
 };
 
 /* ---------------------- helpers ---------------------- */
