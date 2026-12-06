@@ -147,6 +147,9 @@ textarea::placeholder{color:#6c7686}
 .tools{display:flex;flex-direction:column;gap:9px;margin-top:6px}
 .tbtn{text-align:start;background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:11px 13px;font-size:13.5px}
 .tbtn.danger{color:var(--err);border-color:rgba(255,107,107,.35)}
+.presetbtn{width:100%;text-align:center;background:rgba(61,220,151,.12);border:1px solid rgba(61,220,151,.45);color:var(--accent);font-weight:700;font-size:14px}
+.presetbtn[disabled]{opacity:.6}
+.presethint{font-size:11.5px;color:var(--dim);margin:6px 4px 14px;line-height:1.7}
 .switchrow{display:flex;align-items:center;gap:10px;font-size:13.5px;padding:11px 13px;background:var(--card2);
   border:1px solid var(--line);border-radius:12px}
 .switchrow span{flex:1;font-size:12.5px;color:var(--dim)}
@@ -521,6 +524,9 @@ function renderSheet() {
           '<code>localStorage</code> بتاع المتصفح، والطلب بيروح من متصفحك للمزود مباشرة. ' +
           'يعني أي حد يفتح المتصفح ده من جهازك يقدر يشوف المفاتيح — متسيبش جهاز مشترك مفتوح.</div>';
 
+  html += '<div class="preset"><button class="tbtn presetbtn" id="btnPreset">✨ الاختيار المقترح</button>' +
+          '<div class="presethint">بيفعّل موديل واحد من كل مزود عندك مفتاحه — أربعة موديلات بضغطة واحدة، وبيشيل أي اختيار تاني لنفس المزود.</div></div>';
+
   Object.keys(PROVIDERS).forEach(pid => {
     const p = PROVIDERS[pid];
     const has = !!state.keys[pid];
@@ -569,6 +575,7 @@ function renderSheet() {
   measureHeader();
 
   $('#closeSheet').addEventListener('click', closeSheet);
+  $('#btnPreset').addEventListener('click', applyPreset);
 
   sheet.querySelectorAll('.pcard').forEach(card => {
     const pid = card.dataset.p;
@@ -626,6 +633,50 @@ function renderSheet() {
   });
 
   $('#btnExport').addEventListener('click', exportChat);
+}
+
+const PRESET = {
+  gemini: ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'],
+  groq: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
+  nvidia: ['nvidia/nemotron-3-ultra-550b-a55b']
+};
+
+async function applyPreset() {
+  const btn = $('#btnPreset');
+  const old = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = 'بجهّز الاختيار…'; }
+  const chosen = [];
+  for (const pid of Object.keys(PROVIDERS)) {
+    const key = state.keys[pid];
+    if (!key) continue;
+    const p = PROVIDERS[pid];
+    let cat = state.catalog[pid];
+    if (!cat || !cat.length) {
+      try { const l = await p.listModels(key); cat = (l && l.length) ? l : p.defaults; }
+      catch (e) { cat = p.defaults; }
+      state.catalog[pid] = cat;
+    }
+    let pick = null;
+    if (pid === 'openrouter') {
+      pick = cat.find(m => /:free$/.test(m.model)) || null;
+    } else {
+      (PRESET[pid] || []).some(id => { const f = cat.find(m => m.model === id); if (f) { pick = f; return true; } return false; });
+    }
+    if (!pick) continue;
+    chosen.push({ p: pid, m: pick.model, label: pick.label || pick.model });
+  }
+  if (!chosen.length) {
+    if (btn) { btn.disabled = false; btn.textContent = old; }
+    const anyKey = Object.keys(PROVIDERS).some(pid => !!state.keys[pid]);
+    toast(anyKey ? 'ملقتش الموديل المقترح في قايمة المزود — اضغط تحديث القايمة وجرب تاني'
+                 : 'لسه مفيش مفتاح محفوظ — حط مفتاح مزود واحد على الأقل', 3600);
+    return;
+  }
+  const kept = state.enabled.filter(t => !state.keys[t.p] || !PROVIDERS[t.p]);
+  state.enabled = kept.concat(chosen);
+  saveLS(LS.models, state.enabled);
+  renderSheet(); renderChips(); renderSub();
+  toast('الاختيار المقترح اشتغل — ' + chosen.length + ' موديل جاهز', 3000);
 }
 
 function card_count(pid) { return state.enabled.filter(t => t.p === pid).length; }
