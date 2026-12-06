@@ -392,7 +392,20 @@ const PROVIDERS = {
       try { return await list(key); } catch (e) { return p.defaults; }
     };
     return p;
-  })()
+  })(),
+
+  /* Qwen (DashScope) — سيرفر علي بابا بيرجّع تصريح CORS، فالنداء بيروح من المتصفح مباشرة */
+  qwen: openaiLike({
+    name: 'Qwen (DashScope)',
+    color: '#615ced',
+    base: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+    keyUrl: 'https://modelstudio.console.alibabacloud.com/model/settings/api-key',
+    keyPlaceholder: 'sk-…',
+    defaults: [{ model: 'qwen-max', label: 'Qwen Max' },
+               { model: 'qwen-plus', label: 'Qwen Plus' }],
+    listFilter: m => /^qwen/i.test(m.model) && !/(embedding|rerank|tts|asr|paraformer|ocr)/i.test(m.model),
+    note: 'مفتاح من Alibaba Cloud Model Studio (DashScope). القايمة بتتحدث لوحدها، وبتبيّن موديلات qwen اللي بتتكلم بس.'
+  })
 };
 
 /* ---------------------- helpers ---------------------- */
