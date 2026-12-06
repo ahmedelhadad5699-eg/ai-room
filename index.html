@@ -354,7 +354,7 @@ const PROVIDERS = {
     keyUrl: 'https://openrouter.ai/keys',
     keyPlaceholder: 'sk-or-v1-…',
     defaults: [],
-    note: 'مفتاح مجاني من OpenRouter. الغرفة بتجيب موديلات :free اللي بتتكلم نص بس — والقايمة بتتحدث لوحدها.',
+    note: 'موديلاته المجانية ممكن تستنى في طابور وتتأخر. مش ضمن الاختيار المقترح. الغرفة بتجيب موديلات :free اللي بتتكلم نص بس — والقايمة بتتحدث لوحدها.',
     async listModels() {
       const r = await fetch('https://openrouter.ai/api/v1/models');
       if (!r.ok) throw await apiError(r);
@@ -372,12 +372,12 @@ const PROVIDERS = {
       free.sort((a, b) => a.model.localeCompare(b.model));
       return free;
     },
-    async chat({ key, model, system, messages }) {
+    async chat({ key, model, system, messages, signal }) {
       const msgs = system ? [{ role: 'system', content: system }].concat(messages) : messages;
       const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
-        body: JSON.stringify({ model: model, messages: msgs, temperature: 0.8, max_tokens: 1200 })
+        body: JSON.stringify({ model: model, messages: msgs, temperature: 0.8, max_tokens: 1200 }), signal: signal
       });
       if (!r.ok) throw await apiError(r);
       const j = await r.json();
@@ -489,7 +489,7 @@ function msgEl(m) {
     body.innerHTML = '<span class="typing"><i></i><i></i><i></i></span>';
   } else {
     body.textContent = m.text || '';
-    if (m.err) body.classList.add('err');
+    if (m.err || m.timedout) body.classList.add('err');
     if (m.stopped) body.classList.add('stopped');
   }
   el.querySelector('.cp').addEventListener('click', () => {
@@ -518,7 +518,7 @@ function emptyEl() {
     '<li>اكتب رسالة واحدة… كل الموديلات ترد، وكل واحد بيشوف كلام التانيين.</li>' +
     '</ol>' +
     '<button class="cta" id="emptyCta">افتح الإعدادات</button>' +
-    '<p style="font-size:12px;margin-top:14px">مفاتيحك بتفضل في المتصفح ده بس. مفيش سيرفر بيشوفها.</p>';
+    '<p style="font-size:12px;margin-top:14px">مفاتيحك بتفضل في المتصفح. طلبات نفيديا بتمر على وسيط الغرفة.</p>';
   d.querySelector('#emptyCta').addEventListener('click', openSheet);
   return d;
 }
@@ -554,7 +554,7 @@ function renderSheet() {
           'يعني أي حد يفتح المتصفح ده من جهازك يقدر يشوف المفاتيح — متسيبش جهاز مشترك مفتوح.</div>';
 
   html += '<div class="preset"><button class="tbtn presetbtn" id="btnPreset">✨ الاختيار المقترح</button>' +
-          '<div class="presethint">بيفعّل موديل واحد من كل مزود عندك مفتاحه — أربعة موديلات بضغطة واحدة، وبيشيل أي اختيار تاني لنفس المزود.</div></div>';
+          '<div class="presethint">بيفعّل موديل واحد من كل مزود عندك مفتاحه — لحد أربعة موديلات بضغطة واحدة، وبيشيل أي اختيار تاني لنفس المزود.</div></div>';
 
   Object.keys(PROVIDERS).forEach(pid => {
     const p = PROVIDERS[pid];
@@ -690,7 +690,7 @@ async function applyPreset() {
   const chosen = [];
   for (const pid of Object.keys(PROVIDERS)) {
     const key = state.keys[pid];
-    if (!key) continue;
+    if (!key || pid === 'openrouter') continue;
     const p = PROVIDERS[pid];
     let cat = state.catalog[pid];
     if (!cat || !cat.length) {
@@ -840,6 +840,7 @@ async function pollBridge() {
       added++;
     });
     if (added) {
+      const empty = $('#stream .empty'); if (empty) empty.remove();
       state.chat.filter(m => m.role === 'instinct').forEach(m => { if (!document.querySelector('[data-id="' + m.id + '"]')) $('#stream').appendChild(msgEl(m)); });
       saveLS(LS.chat, state.chat);
       scrollBottom();
@@ -915,6 +916,18 @@ function historyFor(t) {
   return out;
 }
 
+function timedChat(provider, args, timeoutMs = 60000) {
+  const ctrl = new AbortController();
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const finish = (err, text) => { if (done) return; done = true; clearTimeout(timer); if (args.signal) args.signal.removeEventListener('abort', abort); err ? reject(err) : resolve(text); };
+    const abort = () => { ctrl.abort(); const e = new Error('Stopped'); e.name = 'AbortError'; finish(e); };
+    const timer = setTimeout(() => { ctrl.abort(); const e = new Error('انتهت مهلة الرد (60 ثانية)'); e.name = 'TimeoutError'; finish(e); }, timeoutMs);
+    if (args.signal) { if (args.signal.aborted) { abort(); return; } args.signal.addEventListener('abort', abort, {once:true}); }
+    Promise.resolve().then(() => provider.chat({...args, signal:ctrl.signal})).then(t => finish(null,t), e => finish(e));
+  });
+}
+
 async function runOne(t, signal) {
   const ph = { id: uid(), role: 'model', p: t.p, m: t.m, label: labelOf(t), text: '', pending: true, ts: Date.now() };
   state.chat.push(ph);
@@ -927,7 +940,7 @@ async function runOne(t, signal) {
       ph.stopped = true;
     } else {
       if (!state.keys[t.p]) throw new Error('مفيش مفتاح لـ ' + PROVIDERS[t.p].name + ' — افتح الإعدادات');
-      const text = await PROVIDERS[t.p].chat({
+      const text = await timedChat(PROVIDERS[t.p], {
         key: state.keys[t.p],
         model: t.m,
         system: systemFor(t),
@@ -939,7 +952,8 @@ async function runOne(t, signal) {
     }
   } catch (e) {
     ph.pending = false;
-    if ((e && e.name === 'AbortError') || state.stopped) {
+    if (e && e.name === 'TimeoutError') { ph.timedout = true; ph.text = e.message; }
+    else if ((e && e.name === 'AbortError') || (signal && signal.aborted)) {
       ph.stopped = true;
       ph.text = ph.text || '';
     } else {
@@ -1074,7 +1088,7 @@ renderChat();
 renderChips();
 renderSub();
 if (!state.enabled.length && !Object.keys(state.keys).length) {
-  $('#hint').textContent = 'Enter يبعت · Shift+Enter سطر جديد';
+  $('#hint').textContent = ROOM_KEY ? 'Enter يبعت · Shift+Enter سطر جديد' : 'عشان توصلك ردود Instinct، افتح رابط الغرفة الخاص';
 }
 </script>
 </body>
