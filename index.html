@@ -326,8 +326,8 @@ const PROVIDERS = {
     base: 'https://api.groq.com/openai/v1',
     keyUrl: 'https://console.groq.com/keys',
     keyPlaceholder: 'gsk_…',
-    defaults: [{ model: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B' },
-               { model: 'openai/gpt-oss-120b', label: 'GPT-OSS 120B' }],
+    defaults: [{ model: 'openai/gpt-oss-120b', label: 'GPT-OSS 120B' },
+               { model: 'openai/gpt-oss-20b', label: 'GPT-OSS 20B' }],
     note: 'مفتاح مجاني من Groq Console. أسرع ردود في الغرفة.',
     listFilter: x => !/whisper|tts|guard|orpheus|embed|moderation/i.test(x.model)
   }),
@@ -632,9 +632,11 @@ async function refreshCatalog(pid, announce) {
   try {
     const list = await p.listModels(key);
     state.catalog[pid] = list.length ? list : p.defaults;
-    // أول مرة: فعّل أول موديلين لو مفيش حاجة متفعّلة من المزود ده
+    // أول مرة: فعّل الموديلات المجانية المعروفة لو موجودة، وإلا أول موديلين
     if (!state.enabled.some(t => t.p === pid)) {
-      state.catalog[pid].slice(0, 2).forEach(m => state.enabled.push({ p: pid, m: m.model, label: m.label }));
+      const cat = state.catalog[pid];
+      const pref = p.defaults.map(d => cat.find(m => m.model === d.model)).filter(Boolean);
+      (pref.length ? pref : cat).slice(0, 2).forEach(m => state.enabled.push({ p: pid, m: m.model, label: m.label }));
       saveLS(LS.models, state.enabled);
     }
     renderSheet(); renderChips(); renderSub();
