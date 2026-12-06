@@ -587,6 +587,7 @@ function renderSheet() {
     '<span>كلامى أمر: نفّذوا اللي أقوله على طول، والخلاف يبقى في الطريقة بس. اقفله لو عايز نقاش حر.</span></label>' +
     '<label class="switchrow"><input type="checkbox" id="optSeq"' + (state.opts.sequential ? ' checked' : '') + '>' +
     '<span>خليهم يردوا بالترتيب — كل موديل يشوف ردود اللي قبله في نفس الدور (أبطأ، بس نقاش حقيقي).</span></label>' +
+    '<button class="tbtn" id="btnShare">شارك مع Instinct على واتساب</button>' +
     '<button class="tbtn" id="btnExport">صدّر المحادثة كملف نص</button>' +
     '<button class="tbtn danger" id="btnClear">امسح المحادثة</button>' +
     '</div>';
@@ -664,6 +665,7 @@ function renderSheet() {
   });
 
   $('#btnExport').addEventListener('click', exportChat);
+  $('#btnShare').addEventListener('click', shareWithInstinct);
 }
 
 const PRESET = {
@@ -736,6 +738,53 @@ async function refreshCatalog(pid, announce) {
     if (st) { st.className = 'status bad'; st.textContent = 'المفتاح مش مقبول: ' + e.message; }
     else toast('فشل: ' + e.message, 4000);
   }
+}
+
+const INSTINCT_WA = '16508702892';
+const WA_URL_LIMIT = 2048;          // حد واتساب للرابط المفروض
+
+function waUrl(body) {
+  return 'https://wa.me/' + INSTINCT_WA + '?text=' + encodeURIComponent(body);
+}
+
+/* بيبني رسالة واتساب من آخر المحادثة، وبينقص لحد ما الرابط يدخل في الحد */
+function buildShare() {
+  const msgs = state.chat.filter(m => !m.pending && String(m.text || '').trim());
+  if (!msgs.length) return null;
+  const lastUser = msgs.slice().reverse().find(m => m.role === 'user');
+  const q = lastUser ? String(lastUser.text).replace(/\s+/g, ' ').trim().slice(0, 90) : '';
+  const lineOf = m => (m.role === 'user' ? 'أحمد: ' : '[' + (m.label || m.m) + ']: ') +
+    String(m.text || '').replace(/\s+/g, ' ').trim().slice(0, 220);
+  const head = more => 'من غرفة الذكاء الاصطناعي' + (q ? ' — السؤال: ' + q : '') +
+    (more ? ' (آخر جزء من المحادثة)' : '') + '\n\n';
+
+  let lines = msgs.slice(-15).map(lineOf);
+  let more = msgs.length > lines.length ||
+    msgs.slice(-15).some(m => String(m.text || '').replace(/\s+/g, ' ').trim().length > 220);
+  const bodyOf = () => head(more) + lines.join('\n');
+  let url = waUrl(bodyOf());
+
+  while (url.length > WA_URL_LIMIT && lines.length > 1) {
+    lines.shift();
+    more = true;
+    url = waUrl(bodyOf());
+  }
+  while (url.length > WA_URL_LIMIT) {
+    const cut = lines[lines.length - 1].slice(0, Math.max(40, lines[lines.length - 1].length - 20)) + '…';
+    if (cut === lines[lines.length - 1]) break;
+    lines[lines.length - 1] = cut;
+    more = true;
+    url = waUrl(bodyOf());
+  }
+  return { url: url, body: bodyOf(), count: lines.length, trimmed: more };
+}
+
+function shareWithInstinct() {
+  const r = buildShare();
+  if (!r) { toast('مفيش كلام في الغرفة لسه — ابعت رسالة الأول', 3000); return; }
+  const w = window.open(r.url, '_blank');
+  if (!w) location.href = r.url;
+  toast(r.trimmed ? 'فتحت واتساب بآخر ' + r.count + ' رسالة من غير الباقي' : 'فتحت واتساب بالمحادثة', 3200);
 }
 
 function exportChat() {
