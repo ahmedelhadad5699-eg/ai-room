@@ -418,6 +418,29 @@ const PROVIDERS = {
                { model: 'qwen-plus', label: 'Qwen Plus' }],
     listFilter: m => /^qwen/i.test(m.model) && !/(embedding|rerank|tts|asr|paraformer|ocr)/i.test(m.model),
     note: 'مفتاح من Alibaba Cloud Model Studio (DashScope). القايمة بتتحدث لوحدها، وبتبيّن موديلات qwen اللي بتتكلم بس.'
+  }),
+
+  /* DeepSeek — نداء مباشر من المتصفح: سيرفر DeepSeek بيرجّع تصريح CORS */
+  deepseek: openaiLike({
+    name: 'DeepSeek',
+    color: '#4d6bfe',
+    base: 'https://api.deepseek.com/v1',
+    keyUrl: 'https://platform.deepseek.com/api_keys',
+    keyPlaceholder: 'sk-…',
+    defaults: [{ model: 'deepseek-chat', label: 'DeepSeek Chat' },
+               { model: 'deepseek-reasoner', label: 'DeepSeek Reasoner' }],
+    note: 'مفتاح من platform.deepseek.com. الحساب المجاني مش بيدي رصيد — لازم شحن قبل أول رد.'
+  }),
+
+  /* Z.ai (Zhipu GLM) — نداء مباشر: سيرفر z.ai بيرجّع تصريح CORS */
+  zai: openaiLike({
+    name: 'Z.ai (GLM)',
+    color: '#1f2937',
+    base: 'https://api.z.ai/api/paas/v4',
+    keyUrl: 'https://z.ai/manage-apikey/apikey-list',
+    keyPlaceholder: 'id.secret',
+    defaults: [{ model: 'glm-4.6', label: 'GLM-4.6' }],
+    note: 'مفتاح من z.ai. الدردشة مجانية؛ مفتاح الـAPI على خطة مدفوعة.'
   })
 };
 
@@ -1093,3 +1116,4 @@ if (!state.enabled.length && !Object.keys(state.keys).length) {
 </script>
 </body>
 </html>
+
