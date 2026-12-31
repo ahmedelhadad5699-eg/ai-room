@@ -407,11 +407,11 @@ const PROVIDERS = {
     return p;
   })(),
 
-  /* Qwen (DashScope) — سيرفر علي بابا بيرجّع تصريح CORS، فالنداء بيروح من المتصفح مباشرة */
+  /* Qwen (DashScope) — سيرفر علي بابا مابيرجّعش تصريح CORS، فالنداء بيروح عبر الريلاي */
   qwen: openaiLike({
     name: 'Qwen (DashScope)',
     color: '#615ced',
-    base: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+    base: 'https://ghorfat-ai-relay.alaqadelrateb-eg.workers.dev/qwen/compatible-mode/v1',
     keyUrl: 'https://modelstudio.console.alibabacloud.com/model/settings/api-key',
     keyPlaceholder: 'sk-…',
     defaults: [{ model: 'qwen-max', label: 'Qwen Max' },
@@ -441,6 +441,19 @@ const PROVIDERS = {
     keyPlaceholder: 'id.secret',
     defaults: [{ model: 'glm-4.6', label: 'GLM-4.6' }],
     note: 'مفتاح من z.ai. الدردشة مجانية؛ مفتاح الـAPI على خطة مدفوعة.'
+  }),
+
+  /* Kimi (Moonshot) — سيرفر Moonshot مابيرجّعش تصريح CORS، فالنداء بيروح عبر الريلاي */
+  kimi: openaiLike({
+    name: 'Kimi (Moonshot)',
+    color: '#111827',
+    base: 'https://ghorfat-ai-relay.alaqadelrateb-eg.workers.dev/kimi/v1',
+    keyUrl: 'https://platform.kimi.ai/console/api-keys',
+    keyPlaceholder: 'sk-…',
+    defaults: [{ model: 'kimi-k2-0905-preview', label: 'Kimi K2' },
+               { model: 'moonshot-v1-32k', label: 'Moonshot 32k' }],
+    listFilter: m => /kimi|moonshot/i.test(m.id || m.model || ''),
+    note: 'مفتاح من platform.kimi.ai. الحساب المجاني مش بيدي رصيد — لازم شحن قبل أول رد.'
   })
 };
 
@@ -703,7 +716,9 @@ const PRESET = {
   gemini: ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'],
   groq: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
   nvidia: ['nvidia/nemotron-3-ultra-550b-a55b'],
-  qwen: ['qwen-max', 'qwen-plus']
+  qwen: ['qwen-max', 'qwen-plus'],
+  deepseek: ['deepseek-chat'],
+  kimi: ['kimi-k2-0905-preview']
 };
 
 async function applyPreset() {
